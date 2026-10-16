@@ -30,6 +30,10 @@
 #define UDSP_LBSIZE 256
 #endif
 
+#ifndef UDSP_RGB_BOUNCE_LINES
+#define UDSP_RGB_BOUNCE_LINES 0       // RGB panel bounce buffer height in lines (0 = disabled, frame buffer streamed from PSRAM)
+#endif
+
 uDisplay::~uDisplay(void) {
 #ifdef UDSP_DEBUG
   AddLog(LOG_LEVEL_DEBUG, "UDisplay: dealloc");
@@ -1406,6 +1410,18 @@ if (interface == _UDSP_SPI) {
     panel_config->rgb.flags.disp_active_low = 0;
     panel_config->rgb.flags.refresh_on_demand = 0;
     panel_config->rgb.flags.fb_in_psram = 1;             // allocate frame buffer in PSRAM
+
+#if UDSP_RGB_BOUNCE_LINES > 0
+    // Bounce buffer: the LCD DMA reads from small internal-RAM buffers that are refilled
+    // from the PSRAM frame buffer, instead of streaming straight from PSRAM. This avoids
+    // flicker/tearing when PSRAM bandwidth is contended (Wi-Fi, BLE, code running from PSRAM).
+    // Uses 2 x (width * lines * 2) bytes of internal DMA RAM. Lines must divide the panel height.
+    {
+      uint32_t lines = UDSP_RGB_BOUNCE_LINES;
+      while (lines > 1 && (gys % lines)) { lines--; }
+      panel_config->rgb.bounce_buffer_size_px = gxs * lines;
+    }
+#endif // UDSP_RGB_BOUNCE_LINES
 
     universal_panel = new RGBPanel(&panel_config->rgb);
     rgb_fb = universal_panel->framebuffer;
