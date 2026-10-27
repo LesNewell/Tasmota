@@ -221,6 +221,17 @@ void MqttNonTLSWarning(void) {
 #endif // FIRMWARE_MINIMAL
 }
 
+#ifndef MQTT_SLOW_LOG_MS
+#define MQTT_SLOW_LOG_MS 0                       // Log MQTT library calls that block for longer than this many ms (0 = off)
+#endif
+static void MqttSlowLog(const char* what, uint32_t start) {
+#if MQTT_SLOW_LOG_MS > 0
+  uint32_t ms = millis() - start;
+  if (ms >= MQTT_SLOW_LOG_MS) { AddLog(LOG_LEVEL_INFO, PSTR("MQT: slow %s %u ms"), what, ms); }
+#endif
+}
+
+
 /*********************************************************************************************\
  * MQTT driver specific code need to provide the following functions:
  *
@@ -756,7 +767,9 @@ bool MqttPublish5(const MqttPublishRequest& request, uint16_t* packet_id_out) {
                           effective_request.plength, effective_request.retained);
   }
 
+  uint32_t t_pub = millis();
   const bool published = MqttClient.publish(effective_request, packet_id_out);
+  MqttSlowLog(PSTR("publish"), t_pub);
 #ifdef USE_MQTT_DETAILED_LOGGING
   if (published) {
     MqttLogTxPublish(effective_request.topic, effective_request.payload,
@@ -1633,14 +1646,17 @@ void MqttReconnect(void) {
   char stopic[TOPSZ];
   GetTopic_P(stopic, TELE, TasmotaGlobal.mqtt_topic, S_LWT);
   Response_P(S_LWT_OFFLINE);
-  if (MqttClient.connect(TasmotaGlobal.mqtt_client,
+  uint32_t t_conn = millis();
+  bool connect_ok = MqttClient.connect(TasmotaGlobal.mqtt_client,
                          mqtt_user,
                          mqtt_pwd,
                          stopic,                                         // Will topic
                          1,                                              // Will QoS
                          Settings->flag4.mqtt_no_retain ? false : true,  // No retained last will if "no_retain",
                          ResponseData(),                                 // Will message
-                         Settings->flag5.mqtt_persistent ? 0 : 1)) {     // Clean Session
+                         Settings->flag5.mqtt_persistent ? 0 : 1);       // Clean Session
+  MqttSlowLog(PSTR("connect"), t_conn);
+  if (connect_ok) {
 #ifdef USE_MQTT_TLS
     if (Mqtt.mqtt_tls) {
 #ifdef ESP8266
@@ -2517,7 +2533,9 @@ bool Xdrv02(uint32_t function)
   if (Settings->flag.mqtt_enabled) {  // SetOption3 - Enable MQTT
     switch (function) {
       case FUNC_EVERY_50_MSECOND:  // https://github.com/knolleary/pubsubclient/issues/556
-        MqttClient.loop();
+        { uint32_t t_loop = millis();
+          MqttClient.loop();
+          MqttSlowLog(PSTR("loop"), t_loop); }
         break;
 #ifdef USE_WEBSERVER
 #ifndef FIRMWARE_MINIMAL    // not needed in minimal/safeboot because of disabled feature and Settings are not saved anyways
