@@ -140,6 +140,13 @@ struct WIFI {
   bool wifi_test_AP_TIMEOUT = false;
   bool wifi_Test_Restart = false;
   bool wifi_Test_Save_SSID2 = false;
+  uint8_t begin_state = 0;                 // 1 = WifiBegin() disconnected, WifiBeginContinue() pending
+  uint8_t begin_flag;
+  uint8_t begin_channel;
+  bool begin_reset;
+  bool begin_hold = false;                  // Don't count the second lost waiting for WifiBeginContinue()
+  bool begin_nodelay = false;
+  uint32_t begin_ms;
 } Wifi;
 
 typedef struct {

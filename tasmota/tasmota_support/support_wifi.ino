@@ -342,7 +342,7 @@ void WiFiSetSleepMode(void)
       WiFiHelper::setSleepMode(WIFI_MODEM_SLEEP);      // Sleep (Esp8288/Arduino core and sdk default)
     }
   }
-  delay(100);
+  if (!Wifi.begin_nodelay) { delay(100); }
 }
 
 /**
@@ -369,6 +369,15 @@ void WiFiSetSleepMode(void)
  * - Optionally waits for connection result based on settings
  */
 void WifiBegin(uint8_t flag, uint8_t channel) {
+  // The connect is split in two so the main loop is not blocked by the delay()s it needs: this
+  // part drops the current association and returns, WifiBeginContinue() - called from WifiCheck()
+  // on the next second - does the rest. A request arriving before that only replaces the pending
+  // flag/channel.
+  if (Wifi.begin_state) {
+    Wifi.begin_flag = flag;
+    Wifi.begin_channel = channel;
+    return;
+  }
 #ifdef USE_EMULATION
   UdpDisconnect();
 #endif  // USE_EMULATION
@@ -378,21 +387,49 @@ void WifiBegin(uint8_t flag, uint8_t channel) {
   WiFi.enableIPv6(true);
 #endif
 
+  Wifi.begin_reset = true;
 #ifdef USE_WIFI_RANGE_EXTENDER
-  if ((WiFi.getMode() != WIFI_AP_STA && WiFi.getMode() != WIFI_AP) || !RgxApUp()) {  // Preserve range extender connections (#17103), also its AP alone (Ethernet uplink)
+  Wifi.begin_reset = ((WiFi.getMode() != WIFI_AP_STA && WiFi.getMode() != WIFI_AP) || !RgxApUp());
+  if (Wifi.begin_reset) {  // Preserve range extender connections (#17103), also its AP alone (Ethernet uplink)
 #endif  // USE_WIFI_RANGE_EXTENDER
 
   WifiMDNSBeforeDisconnect();
   
   WiFi.disconnect(true);  // Delete SDK wifi config
-  delay(200);
-  WifiSetMode(WIFI_STA);  // Disable AP mode
 #ifdef USE_WIFI_RANGE_EXTENDER
   }
 #endif  // USE_WIFI_RANGE_EXTENDER
 
+  Wifi.begin_flag = flag;
+  Wifi.begin_channel = channel;
+  Wifi.begin_ms = millis();
+  Wifi.begin_state = 1;
+}
+
+/**
+ * Second half of WifiBegin(): connects once the disconnect has had time to settle.
+ * Called every second from WifiCheck().
+ */
+void WifiBeginContinue(void) {
+  if (!Wifi.begin_state) { return; }
+  if (Wifi.config_type) {                         // Wifi config mode took over, drop the connect
+    Wifi.begin_state = 0;
+    return;
+  }
+  if (millis() - Wifi.begin_ms < 200) { return; }  // Satisfy SDK
+  Wifi.begin_state = 0;
+  Wifi.begin_hold = true;                         // Keep the full time window for this attempt
+  uint8_t flag = Wifi.begin_flag;
+  uint8_t channel = Wifi.begin_channel;
+  uint32_t start = millis();
+
+  Wifi.begin_nodelay = true;                      // Skip the settle delays, the next check is 1 second away
+  if (Wifi.begin_reset) {
+    WifiSetMode(WIFI_STA);  // Disable AP mode
+  }
   WiFiSetSleepMode();
   WifiSetOutputPower();
+  Wifi.begin_nodelay = false;
 #ifdef ESP32
   WiFiHelper::setPhyMode(WiFiPhyMode_t((Wifi.phy_mode > 0) ? Wifi.phy_mode : 4));  // 1-B/2-BG/3-BGN/4-BGNAX
 #endif  // ESP32
@@ -446,7 +483,6 @@ void WifiBegin(uint8_t flag, uint8_t channel) {
     WiFiHelper::begin(SettingsText(SET_STASSID1 + Settings->sta_active),
                       SettingsText(SET_STAPWD1 + Settings->sta_active));
   }
-  delay(500);
   AddLog(LOG_LEVEL_INFO, PSTR(D_LOG_WIFI D_CONNECTING_TO_AP "%d %s%s " D_IN_MODE " %s " D_AS " %s..."),
     Settings->sta_active +1,
     SettingsText(SET_STASSID1 + Settings->sta_active),
@@ -463,6 +499,7 @@ void WifiBegin(uint8_t flag, uint8_t channel) {
   HostedMCUStatus();
 #endif  // CONFIG_ESP_WIFI_REMOTE_ENABLED && !SOC_WIFI_SUPPORTED
 #endif  // FIRMWARE_SAFEBOOT
+  AddLog(LOG_LEVEL_DEBUG, PSTR(D_LOG_WIFI "Begin took %d ms"), millis() - start);
 }
 
 /**
@@ -1275,7 +1312,11 @@ void WifiCheckIp(void) {
           WifiBegin(2, 0);        // Select alternate SSID
         }
       }
-      Wifi.retry--;
+      if (Wifi.begin_hold) {
+        Wifi.begin_hold = false;
+      } else {
+        Wifi.retry--;
+      }
     } else {
       WifiConfig(wifi_config_tool);
       Wifi.retry = Wifi.retry_init;
@@ -1308,6 +1349,7 @@ void WifiCheckIp(void) {
  */
 void WifiCheck(uint8_t param)
 {
+  WifiBeginContinue();
   Wifi.counter--;
   switch (param) {
   case WIFI_SERIAL:
@@ -1399,7 +1441,7 @@ float WifiGetOutputPower(void) {
 void WifiSetOutputPower(void) {
   if (Settings->wifi_output_power) {
     WiFiHelper::setOutputPower((float)(Settings->wifi_output_power) / 10);
-    delay(100);
+    if (!Wifi.begin_nodelay) { delay(100); }
   } else {
     AddLog(LOG_LEVEL_DEBUG, PSTR("WIF: Dynamic Tx power enabled"));  // WifiPower 0
   }
