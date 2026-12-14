@@ -170,6 +170,14 @@ i.e. the Bluetooth of the ESP can be shared without conflict.
 #define CONFIG_NIMBLE_CPP_IDF
 #endif
 
+#if CONFIG_IDF_TARGET_ESP32P4
+// P4 has no on-chip BT/BLE radio; BLE goes over ESP-Hosted to the C6 co-processor.
+// Since ESP-Hosted-MCU v2.5.2 the co-processor's BT controller is disabled by
+// default and must be explicitly brought up before the NimBLE host stack inits,
+// or NimBLEDevice::init() hangs waiting for a controller that's never enabled.
+#include "esp_hosted.h"
+#endif
+
 #include <NimBLEDevice.h>
 #include <NimBLEAdvertisedDevice.h>
 // #include "NimBLEEddystoneURL.h"
@@ -1922,6 +1930,19 @@ static void BLETaskStopStartNimBLE(NimBLEClient **ppClient, bool start = true){
   BLERunningScan = 0;
 
   if (start){
+#if CONFIG_IDF_TARGET_ESP32P4
+    // one-time bring-up of the co-processor's BT controller (see include comment above)
+    static bool hostedBtControllerReady = false;
+    if (!hostedBtControllerReady){
+      if (ESP_OK != esp_hosted_bt_controller_init()){
+        AddLog(LOG_LEVEL_ERROR, PSTR("BLE: failed to init hosted BT controller"));
+      }
+      if (ESP_OK != esp_hosted_bt_controller_enable()){
+        AddLog(LOG_LEVEL_ERROR, PSTR("BLE: failed to enable hosted BT controller"));
+      }
+      hostedBtControllerReady = true;
+    }
+#endif
     AddLog(LOG_LEVEL_INFO, PSTR("BLE: BLETask: Starting NimBLE"));
     NimBLEDevice::init("BLE_ESP32");
 
