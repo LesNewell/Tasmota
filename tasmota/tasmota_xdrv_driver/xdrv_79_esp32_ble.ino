@@ -274,7 +274,7 @@ struct generic_sensor_t {
   // after dataNotify/notifylen are updated for each notify received. Return true to accept this
   // notify as final (normal/default behavior, used when null); return false to keep waiting for
   // a further notify - needed by devices that push a short ack before the real payload. Normally
-  // null; only set this if a device is known to do that (see xdrv_89's Hcalory MVP2 use).
+  // null; only set this if a device is known to do that (see xdrv_97's Hcalory MVP2 use).
   void *notifyacceptcallback;
 
   // optional CHAINNEXT_CALLBACK: called from the operation task, once per accepted notify (or
@@ -283,7 +283,7 @@ struct generic_sensor_t {
   // write+wait round on the SAME still-open connection, overwrite dataToWrite/writelen (and
   // optionally notifyacceptcallback, for the next round) and return true. Return false (or leave
   // null) for normal one-shot behavior. Needed by devices whose real reply only comes after a
-  // multi-step exchange that doesn't survive a disconnect (see xdrv_89's Hcalory MVP2 use).
+  // multi-step exchange that doesn't survive a disconnect (see xdrv_97's Hcalory MVP2 use).
   void *chainnextcallback;
 };
 

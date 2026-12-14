@@ -1,5 +1,5 @@
 /*
-  xdrv_89_esp32_ble_diesel_heater.ino - Chinese diesel heater BLE dashboard sense and control
+  xdrv_97_esp32_ble_diesel_heater.ino - Chinese diesel heater BLE dashboard sense and control
                                           via BLE_ESP32 support for Tasmota
 
   Copyright (C) 2026  Les Newell
@@ -196,7 +196,7 @@ number would be misleading, so it's omitted rather than shown).
 #ifdef ESP32                       // ESP32 only - no ESP8266 equivalent for this driver
 #ifdef USE_BLE_ESP32
 
-#define XDRV_89                    89
+#define XDRV_97                    97
 #define D_CMND_DIESELHEATER "DieselHeater"
 
 // uncomment for more debug messages
@@ -1726,7 +1726,7 @@ void DieselHeaterShow(void) {
  * Interface
 \*********************************************************************************************/
 
-bool Xdrv89(uint32_t function) {
+bool Xdrv97(uint32_t function) {
   bool result = false;
 
   switch (function) {
