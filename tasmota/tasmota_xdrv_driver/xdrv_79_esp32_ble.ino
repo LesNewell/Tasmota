@@ -260,8 +260,10 @@ struct generic_sensor_t {
   uint8_t dataNotify[MAX_BLE_DATA_LEN];
   uint8_t notifylen;
   uint8_t notifytruncated;
-  uint8_t notifyappend;
-  uint8_t notifyendbyte;
+  // a reply may span several notifications, see notifyacceptcallback
+  uint8_t notifyheld;  // bytes kept from earlier notifications of this reply
+  uint8_t notifyseen;  // set once anything has been received, stops write repeats
+  void *notifyacceptcallback; // NOTIFYACCEPT_CALLBACK, null = the first notification is the whole reply
   uint8_t writenoresponse;
   uint8_t notifyresponse;
   uint8_t readafterwrite;
@@ -337,6 +339,13 @@ typedef int OPCOMPLETE_CALLBACK(BLE_ESP32::generic_sensor_t *pStruct);
 typedef int READ_CALLBACK(BLE_ESP32::generic_sensor_t *pStruct);
 
 typedef int SCANCOMPLETE_CALLBACK(NimBLEScanResults results);
+
+// Called on the BLE task's side for each notification, with dataNotify/notifylen holding everything
+// kept so far. Lets the driver that knows the protocol decide when the reply is complete.
+#define BLE_NOTIFY_DONE 0  // complete
+#define BLE_NOTIFY_MORE 1  // keep these bytes and append the next notification
+#define BLE_NOTIFY_SKIP 2  // not the reply (e.g. a bare ack): discard and keep waiting
+typedef int NOTIFYACCEPT_CALLBACK(BLE_ESP32::generic_sensor_t *pStruct);
 
 // tag is just a name for logging
 void registerForAdvertismentCallbacks(const char *tag, BLE_ESP32::ADVERTISMENT_CALLBACK* pFn);
@@ -414,6 +423,7 @@ static void BLETaskRunCurrentOperation(BLE_ESP32::generic_sensor_t** pCurrentOpe
 static void BLETaskRunTaskDoneOperation(BLE_ESP32::generic_sensor_t** op, NimBLEClient **ppClient);
 static void BLEDoPairing(NimBLEClient **ppClient);
 int BLETaskStartScan(int time);
+static bool BLENotifyAssemble(BLE_ESP32::generic_sensor_t *op, const uint8_t *data, size_t length);
 
 
 // these are run from main thread
@@ -1732,6 +1742,30 @@ static void BLEscanEndedCB(NimBLEScanResults results){
 }
 
 
+// Adds one notification to the reply. Returns true once the reply is complete.
+static bool BLENotifyAssemble(BLE_ESP32::generic_sensor_t *op, const uint8_t *data, size_t length){
+  size_t offset = op->notifyheld;
+  size_t copy_len = sizeof(op->dataNotify) - offset;
+  if (length < copy_len) { copy_len = length; }
+  memcpy(op->dataNotify + offset, data, copy_len);
+  op->notifylen = offset + copy_len;
+  op->notifytruncated = (length > copy_len) ? 1 : 0;
+  op->notifyseen = 1;
+
+  if (op->notifytruncated || !op->notifyacceptcallback) { return true; } // nothing more will fit
+
+  switch (((NOTIFYACCEPT_CALLBACK *)op->notifyacceptcallback)(op)) {
+    case BLE_NOTIFY_MORE:
+      op->notifyheld = op->notifylen;
+      return false;
+    case BLE_NOTIFY_SKIP:
+      op->notifyheld = 0;
+      op->notifylen = 0;
+      return false;
+  }
+  return true;
+}
+
 ///////////////////////////////////////////////////////////////////////
 // !!!!!!!!!!@@@@@@@@@@@@@@@@
 // NOTE: this can callback BEFORE the write is completed.
@@ -1814,33 +1848,11 @@ static void BLEGenNotifyCB(NimBLERemoteCharacteristic* pRemoteCharacteristic, ui
     return;
   }
 
-  size_t offset = thisop->notifyappend ? thisop->notifylen : 0;
-  size_t copy_len = 0;
-  if (offset < sizeof(thisop->dataNotify)) {
-    copy_len = length;
-    if (copy_len > sizeof(thisop->dataNotify) - offset) {
-      copy_len = sizeof(thisop->dataNotify) - offset;
-    }
-    memcpy(thisop->dataNotify + offset, pData, copy_len);
-  }
-  thisop->notifylen = offset + copy_len;
-  if (length > copy_len){
-    thisop->notifytruncated = 1;
-  } else {
-    thisop->notifytruncated = 0;
+  if (!BLENotifyAssemble(thisop, pData, length)){
+    // keep waiting, the notify timeout is still running
+    return;
   }
 
-  if (thisop->notifyappend && thisop->notifyendbyte) {
-    if (thisop->notifylen >= 4 && 0xDD == thisop->dataNotify[0]) {
-      size_t expected_len = thisop->dataNotify[3] + 7;
-      if (thisop->notifylen < expected_len) {
-        return;
-      }
-    }
-    if (!thisop->notifylen || thisop->dataNotify[thisop->notifylen - 1] != thisop->notifyendbyte) {
-      return;
-    }
-  }
   // we will NOT change the state here...
   // rely on thisop->notifylen as a flag notify is complete
   //thisop->state = GEN_STATE_NOTIFIED;
@@ -2118,7 +2130,7 @@ static void BLETaskRunCurrentOperation(BLE_ESP32::generic_sensor_t** pCurrentOpe
 
     // some peripherals (e.g. JBD BMS) never notify off a single write, but
     // will if the same write is resent a few times on the same connection.
-    if (op->writerepeat && op->writerepeatsdone < op->writerepeat && op->writelen && pClient){
+    if (op->writerepeat && !op->notifyseen && op->writerepeatsdone < op->writerepeat && op->writelen && pClient){
       uint64_t sincewrite = (now - op->lastwritetime) / 1000;
       if (sincewrite >= op->writerepeatinterval){
         NimBLERemoteService *pService = pClient->getService(op->serviceUUID);
@@ -2793,8 +2805,9 @@ int newOperation(BLE_ESP32::generic_sensor_t** op){
   //uint8_t dataNotify[MAX_BLE_DATA_LEN];
   o->notifylen = 0;
   o->notifytruncated = 0;
-  o->notifyappend = 0;
-  o->notifyendbyte = 0;
+  o->notifyheld = 0;
+  o->notifyseen = 0;
+  o->notifyacceptcallback = nullptr;
   o->writenoresponse = 0;
   o->notifyresponse = 0;
   o->readafterwrite = 0;

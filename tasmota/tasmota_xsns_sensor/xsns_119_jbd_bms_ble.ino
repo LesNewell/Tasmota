@@ -89,6 +89,7 @@ char JbdBmsWebhook[JBD_BMS_MAX_UNITS][80] = {{0}};  // per-unit, e.g. "[192.168.
 bool JbdBmsShowOnMain = true;  // whether JbdBmsShow()/JbdBmsShowPicker() render on the main web page; toggled from the /ble config page, persisted alongside the rest
 
 int JbdBmsOpComplete(BLE_ESP32::generic_sensor_t *op);
+int JbdBmsNotify(BLE_ESP32::generic_sensor_t *op);
 
 uint16_t JbdBmsU16(const uint8_t *p) {
   return ((uint16_t)p[0] << 8) | p[1];
@@ -321,6 +322,14 @@ void JbdBmsParseVersion(int slot, const uint8_t *data, uint8_t len) {
   d->version[out] = '\0';
 }
 
+// A JBD reply is DD <cmd> <status> <len> <len bytes> <2 byte checksum> 77, usually split over several
+// notifications. The frame is complete once the length it declares has arrived.
+int JbdBmsNotify(BLE_ESP32::generic_sensor_t *op) {
+  if (!op->notifylen || 0xDD != op->dataNotify[0]) { return BLE_NOTIFY_SKIP; }
+  if (op->notifylen < 4 || op->notifylen < op->dataNotify[3] + 7) { return BLE_NOTIFY_MORE; }
+  return BLE_NOTIFY_DONE;
+}
+
 bool JbdBmsQueueOp(int slot, uint8_t command) {
   uint8_t addr[7];
   if (!JbdBmsGetAddr(slot, addr)) { return false; }
@@ -334,8 +343,7 @@ bool JbdBmsQueueOp(int slot, uint8_t command) {
   op->notificationCharacteristicUUID = NimBLEUUID(JBD_BMS_BLE_NOTIFY_CHAR);
   op->writelen = 7;
   JbdBmsMakeReadCommand(command, op->dataToWrite);
-  op->notifyappend = 1;
-  op->notifyendbyte = 0x77;
+  op->notifyacceptcallback = (void *)JbdBmsNotify;
   op->writenoresponse = 1;
   op->notifyresponse = 1;
   op->subscribedelay = 500;
