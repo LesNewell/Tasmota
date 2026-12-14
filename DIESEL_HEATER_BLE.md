@@ -41,7 +41,7 @@ Close the vendor's phone app first, so that it is not holding the heater's Bluet
 | Command | Effect |
 |---|---|
 | `DieselHeaterState <mac>` | Read the status from the heater now. |
-| `DieselHeaterPower <mac> [ON\|OFF]` | Start or stop the heater. |
+| `DieselHeaterPower <mac> [ON\|OFF\|TOGGLE]` | Start or stop the heater. |
 | `DieselHeaterMode <mac> [Temperature\|Level]` | Select thermostat or fixed-power mode. |
 | `DieselHeaterTemp <mac> [0..40]` | Target temperature. Use in Temperature mode. |
 | `DieselHeaterLevel <mac> [1..10]` | Power level. Use in Level mode. |
@@ -58,6 +58,7 @@ Close the vendor's phone app first, so that it is not holding the heater's Bluet
 
 ### Behaviour that depends on the protocol
 
+- **Power `TOGGLE`** sends the opposite of the last status read, or of a power command still waiting. It answers `nostate` if the status has not been read yet.
 - **Ventilation** is reported by Hcalory heaters but cannot be selected. Changing from Ventilation to another mode on an MVP2 turns the heater off and on again first, because the heater ignores a direct change.
 - **Automatic start/stop** on Hcalory is a toggle, so the driver sends it only if the last read status differs from the requested one. Read the status at least once before using it. On AA55/AA66 only the encrypted variants report it.
 - **Hcalory MVP2 authentication** is done on every connection. The heater announces its PIN, so `DieselHeaterPassword` is not normally needed.

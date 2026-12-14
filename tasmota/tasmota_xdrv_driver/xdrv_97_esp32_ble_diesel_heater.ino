@@ -81,7 +81,7 @@
 /*
 Commands (all Tasmota-style: omit the value to query current setting - the command's own JSON
 response then echoes that one cached field, e.g. DieselHeaterMode <mac> replies
-{"DieselHeaterMode":"Temperature"} instead of the generic {"DieselHeaterMode":"Done"} a set
+{"DieselHeaterMode":"Temperature"} instead of the generic {"DieselHeaterMode":"queued"} a set
 gets - see HeaterProtocolHandler::queryValue/DHQueryOrSet. Still publishes the usual full status
 to stat/.../DieselHeater/<mac> either way, same as any completed op - see "Responses" below):
 
@@ -91,7 +91,10 @@ DieselHeaterPeriod [n]              - polling period in seconds (0 = off).
 DieselHeaterState <mac>             - force an immediate status read (the only query command
                                        that actually hits the wire - see "Caching" below)
 DieselHeaterPower <mac> [ON|OFF|TOGGLE]
-DieselHeaterMode  <mac> [Temperature|Level|Ventilation]
+                                       TOGGLE needs a status read first ("nostate" otherwise).
+DieselHeaterMode  <mac> [Temperature|Level]
+                                       Ventilation is reported but can't be selected on either
+                                       protocol.
 DieselHeaterTemp  <mac> [0..40]
 DieselHeaterLevel <mac> [1..10]
 DieselHeaterAuto  <mac> [ON|OFF]    - automatic start/stop. AA55-family sends this as a direct
@@ -777,8 +780,7 @@ class HcaloryHandlerBase : public HeaterProtocolHandler {
         return BuildCmd(buf, CMD_POWER, payload, sizeof(payload));
       }
       case DHCMD_POWER: {
-        uint8_t arg = (2 == argument) ? POWER_QUERY /* no hw toggle for power - treat as query, see note below */
-                    : (1 == argument) ? POWER_ON : POWER_OFF;
+        uint8_t arg = (1 == argument) ? POWER_ON : POWER_OFF;  // TOGGLE is resolved in DHQueryOrSet
         uint8_t payload[9] = {0,0,0,0,0,0,0,0, arg};
         return BuildCmd(buf, CMD_POWER, payload, sizeof(payload));
       }
@@ -1635,6 +1637,20 @@ void DHQueryOrSet(uint8_t cmd, int (*parseArg)(const char *)) {
 
   int argument = parseArg(rest);
   if (argument < 0) { ResponseCmndChar(responses[2]); return; } // reusing invaddr for "bad value" too
+
+  // Neither protocol has a power toggle, so turn TOGGLE into ON or OFF here: the opposite of the
+  // power command still waiting for this heater, else of the last state read from it.
+  if (DHCMD_POWER == cmd && 2 == argument) {
+    int current = -1;
+    for (auto *queued : opQueue) {
+      if (DHCMD_POWER == queued->cmd && !memcmp(queued->addr, addrbin, 6)) { current = queued->argument; }
+    }
+    if (current < 0) {
+      if (!device || !device->stateValid) { ResponseCmndChar(responses[3]); return; }
+      current = device->getRunningState() ? 1 : 0;
+    }
+    argument = current ? 0 : 1;
+  }
 
   // Relies on DHQueueOp synchronously dispatching (via DHDoOp) whenever nothing else is in
   // flight, and buildFrame never failing for DHCMD_POWER on a confirmed protocol - so the "off"
